@@ -148,7 +148,9 @@ file, upload it as a new replacement.
 ## Tests
 
 The kernel test runs every scenario against both transfer engines and needs no
-site configuration. From the web root:
+site configuration. Tests are left out of the Composer package, so place a git
+clone of this repository at `modules/contrib/leap_file_manager` in a Drupal
+site, then run this from the web root:
 
 ```bash
 SIMPLETEST_DB=sqlite://localhost//tmp/leap-kernel.sqlite \
