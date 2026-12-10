@@ -74,17 +74,8 @@ final class ManualTransfer implements FileTransferInterface {
     if ($real_dir) {
       clearstatcache(TRUE, $real_dir);
       if (!is_dir($real_dir)) {
-        // Create directory with wide permissions natively.
-        @mkdir($real_dir, 0777, TRUE);
-
-        // Traverse up to public:// to ensure all parents are reachable by the web server.
-        $current = $real_dir;
-        $base_public = $this->fileSystem->realpath('public://');
-        while ($current && $current !== $base_public && $current !== '/' && $current !== '.') {
-          @chmod($current, 0777);
-          $current = dirname($current);
-        }
-
+        // Core's default directory permissions (file_chmod_directory).
+        $this->fileSystem->mkdir($real_dir, NULL, TRUE);
         clearstatcache(TRUE);
       }
     }
@@ -110,15 +101,17 @@ final class ManualTransfer implements FileTransferInterface {
 
     // Execute physical rename natively.
     if ($real_dest) {
-      if (@rename($real_source, $real_dest)) {
-        @chmod($real_dest, 0666);
+      if (rename($real_source, $real_dest)) {
+        $this->fileSystem->chmod($real_dest);
 
         $file->setFileUri($destination_uri);
         $final_basename = basename($destination_uri);
         $file->setFilename($final_basename);
 
-        // CRITICAL: Update the file_managed table directly to avoid cascade hooks.
-        // This is necessary because core Entity API often refuses to change URIs
+        // CRITICAL: Update the file_managed table directly to avoid cascade
+        // hooks.
+        // This is necessary because core Entity API often refuses to change
+        // URIs
         // in ways that it considers "invalid" or "duplicates.".
         $this->database->update('file_managed')
           ->fields([
@@ -132,7 +125,10 @@ final class ManualTransfer implements FileTransferInterface {
         return $file;
       }
       else {
-        $this->logger->error('Manual transfer failed from @src to @dest', ['@src' => $real_source, '@dest' => $real_dest]);
+        $this->logger->error('Manual transfer failed from @src to @dest', [
+          '@src' => $real_source,
+          '@dest' => $real_dest,
+        ]);
       }
     }
     return NULL;

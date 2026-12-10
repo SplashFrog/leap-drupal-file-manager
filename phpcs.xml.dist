@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ruleset name="leap_file_manager">
+  <description>Drupal coding standards for the Leap File Manager module.</description>
+  <file>.</file>
+  <arg name="extensions" value="php,module,install,inc,yml,md"/>
+  <rule ref="Drupal">
+    <!-- Packagist-only package: the version key is set by hand, not by drupal.org packaging. -->
+    <exclude name="Drupal.InfoFiles.AutoAddedKeys.Version"/>
+  </rule>
+  <rule ref="DrupalPractice"/>
+</ruleset>

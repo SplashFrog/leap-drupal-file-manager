@@ -26,15 +26,8 @@ final class ImageStrategy implements MediaTypeStrategyInterface {
    * {@inheritdoc}
    */
   public function mergeMetadata(array $original_data, MediaInterface $entity): array {
-    /**
-     * Business Logic:
-     * We keep all existing metadata (like focal_point coordinates, alt, title)
-     * but explicitly UNSET 'width' and 'height'.
-     *
-     * Why? By stripping dimensions, we force Drupal's updateQueuedThumbnail()
-     * to realize it has incomplete data, which triggers a fresh physical
-     * scan of the new file's dimensions in a single save operation.
-     */
+    // Keep existing metadata (focal point, alt, title) but drop width and
+    // height, so updateQueuedThumbnail() rescans the new file's dimensions.
     $merged_data = $original_data;
     unset($merged_data['width'], $merged_data['height']);
 

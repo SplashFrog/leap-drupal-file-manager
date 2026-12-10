@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Drupal\leap_file_manager;
 
 use Drupal\leap_file_manager\Form\MediaFormHandler;
+use Drupal\Component\FileSecurity\FileSecurity;
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
@@ -119,7 +120,8 @@ class MediaFileManager {
   ) {
     $this->logger = $logger_factory->get('leap_file_manager');
 
-    // Hot-swap engines based on whether a true private stream wrapper is available.
+    // Hot-swap engines based on whether a true private stream wrapper is
+    // available.
     $settings = $this->configFactory->get('leap_file_manager.settings');
     $is_native = $settings->get('use_private_filesystem') && $this->streamWrapperManager->isValidScheme('private');
 
@@ -277,7 +279,8 @@ class MediaFileManager {
       $original_file = $file_storage->load($original_fid) ?? $original_file;
     }
 
-    // Ensure the file is in the correct storage (public vs private) for current state.
+    // Ensure the file is in the correct storage (public vs private) for current
+    // state.
     $this->enforceVisibility($entity, $source_field_name, $original_fid, $original_file, $state);
   }
 
@@ -338,10 +341,17 @@ class MediaFileManager {
   }
 
   /**
-   * Ensures a directory exists using the active transfer engine.
+   * Ensures the directory for $uri exists, using the active transfer engine.
+   *
+   * The public fallback directory also gets core's deny-all .htaccess, so
+   * Apache does not serve unpublished files. Other web servers ignore it.
    */
   public function ensureDirectoryExists(string $uri): void {
     $this->transferEngine->ensureDirectory($uri);
+    $fallback_root = 'public://' . trim($this->getFallbackPath(), '/');
+    if (str_starts_with($uri, $fallback_root . '/')) {
+      FileSecurity::writeHtaccess($fallback_root);
+    }
   }
 
   /**
@@ -387,15 +397,19 @@ class MediaFileManager {
       $destination_uri = $candidate;
     }
 
-    $this->transferEngine->ensureDirectory($destination_uri);
+    $this->ensureDirectoryExists($destination_uri);
     return $this->transferEngine->moveFile($file, $destination_uri, $mode);
   }
 
   /**
    * Generates a sanitized URI for the target file.
+   *
+   * The filename is checked against the source field's allowed extensions,
+   * the same way core sanitizes an upload.
    */
-  private function generateSanitizedTargetUri(string $unsanitized_filename, string $extension, string $destination_dir): string {
-    $event = new FileUploadSanitizeNameEvent($unsanitized_filename, $extension);
+  private function generateSanitizedTargetUri(string $unsanitized_filename, MediaInterface $entity, string $source_field_name, string $destination_dir): string {
+    $allowed_extensions = $entity->getFieldDefinition($source_field_name)->getSetting('file_extensions') ?? '';
+    $event = new FileUploadSanitizeNameEvent($unsanitized_filename, $allowed_extensions);
     /** @var \Drupal\Core\File\Event\FileUploadSanitizeNameEvent $event */
     $event = $this->eventDispatcher->dispatch($event);
     return $destination_dir . '/' . $event->getFilename();
@@ -483,7 +497,7 @@ class MediaFileManager {
       }
     }
 
-    $target_uri = $this->generateSanitizedTargetUri($unsanitized_filename, ltrim($repl_ext, '.'), dirname($original_uri_current));
+    $target_uri = $this->generateSanitizedTargetUri($unsanitized_filename, $entity, $source_field_name, dirname($original_uri_current));
 
     // Collision detection.
     $existing_files = $file_storage->loadByProperties(['uri' => $target_uri]);
@@ -497,7 +511,8 @@ class MediaFileManager {
 
     $move_mode = $is_collision ? FileExists::Rename : FileExists::Replace;
 
-    // Anti-Hijack: Detach the old file from the target URI to prevent core FID hijacking.
+    // Anti-Hijack: Detach the old file from the target URI to prevent core FID
+    // hijacking.
     if (!$is_collision && $target_uri === $original_uri_current) {
       $this->transferEngine->antiHijack($original_file);
     }
@@ -505,7 +520,8 @@ class MediaFileManager {
     if ($replacement_uri !== $target_uri) {
       $replacement_file = $this->moveFile($replacement_file, $target_uri, $move_mode) ?: $replacement_file;
 
-      // Safe Deletion: Only remove the original file AFTER the new one is successfully moved.
+      // Safe Deletion: Only remove the original file AFTER the new one is
+      // successfully moved.
       if (!$is_collision && $target_uri !== $original_uri_current && file_exists($original_uri_current)) {
         $this->fileSystem->delete($original_uri_current);
       }
@@ -558,7 +574,7 @@ class MediaFileManager {
     }
 
     $ext = strtolower(pathinfo($original_file->getFilename(), PATHINFO_EXTENSION));
-    $target_uri = $this->generateSanitizedTargetUri($custom_name . '.' . $ext, ltrim($ext, '.'), dirname($original_uri_current));
+    $target_uri = $this->generateSanitizedTargetUri($custom_name . '.' . $ext, $entity, $source_field_name, dirname($original_uri_current));
 
     if ($original_uri_current !== $target_uri) {
       $moved = $this->moveFile($original_file, $target_uri, FileExists::Replace);
@@ -674,7 +690,7 @@ class MediaFileManager {
           $this->logger->info('File updated and processed for media @id', ['@id' => (string) $entity->id()]);
 
           // Purge Module Integration.
-          if (\Drupal::moduleHandler()->moduleExists('purge') && $this->purgeQueuers && $this->purgeQueue && $this->purgeInvalidations) {
+          if ($this->purgeQueuers && $this->purgeQueue && $this->purgeInvalidations) {
             $file_url = $this->fileUrlGenerator->generateAbsoluteString($file->getFileUri());
             try {
               $invalidation = $this->purgeInvalidations->get('url', $file_url);

@@ -56,7 +56,8 @@ final class DrupalNativeTransfer implements FileTransferInterface {
     $mode = $move_mode === FileExists::Rename ? FileExists::Rename : FileExists::Replace;
     $moved_file = $this->fileRepository->move($file, $destination_uri, $mode);
 
-    // Ensure metadata filename matches exactly (important for SEO-preserved swaps).
+    // Ensure metadata filename matches exactly (important for SEO-preserved
+    // swaps).
     if ($moved_file) {
       $final_basename = basename($moved_file->getFileUri());
       if ($moved_file->getFilename() !== $final_basename) {

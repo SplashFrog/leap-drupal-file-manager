@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Drupal\leap_file_manager\Form;
 
-use Drupal\Component\Utility\Bytes;
+use Drupal\Component\Utility\Html;
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\File\Event\FileUploadSanitizeNameEvent;
 use Drupal\Core\Form\FormStateInterface;
-use Drupal\Core\StringTranslation\ByteSizeMarkup;
+use Drupal\Core\StringTranslation\StringTranslationTrait;
 use Drupal\file\Entity\File;
 use Drupal\leap_file_manager\MediaFileManager;
 use Drupal\media\MediaInterface;
@@ -21,6 +21,8 @@ use Drupal\media\MediaInterface;
  * cannot accidentally break SEO links by deleting physical files.
  */
 final class MediaFormHandler {
+
+  use StringTranslationTrait;
 
   /**
    * The machine name of our internal tracker field.
@@ -63,7 +65,8 @@ final class MediaFormHandler {
   /**
    * Alters media add/edit forms.
    *
-   * Injects the replacement UI and applies surgical lockdowns to primary fields.
+   * Injects the replacement UI and applies surgical lockdowns to primary
+   * fields.
    */
   public function alterForm(array &$form, FormStateInterface $form_state): void {
     /** @var \Drupal\media\MediaInterface $media */
@@ -79,7 +82,8 @@ final class MediaFormHandler {
       return;
     }
 
-    // SCENARIO: Initial Creation. Hide workflow fields until the entity is saved.
+    // SCENARIO: Initial Creation. Hide workflow fields until the entity is
+    // saved.
     if ($media->isNew()) {
       if (isset($form[self::RENAME_FIELD])) {
         $form[self::RENAME_FIELD]['#access'] = FALSE;
@@ -96,8 +100,10 @@ final class MediaFormHandler {
       return;
     }
 
-    // SURGICAL LOCKDOWN: Prevent the user from deleting the original source file.
-    // We attach a process callback to hide the remove button AFTER widget generation.
+    // SURGICAL LOCKDOWN: Prevent the user from deleting the original source
+    // file.
+    // We attach a process callback to hide the remove button AFTER widget
+    // generation.
     if (isset($form[$source_field]['widget'][0])) {
       $form[$source_field]['widget'][0]['#process'][] = [self::class, 'applySurgicalLockdown'];
     }
@@ -108,17 +114,19 @@ final class MediaFormHandler {
     $settings = $field_definition->getSettings();
     $extensions = $settings['file_extensions'] ?? 'txt doc docx pdf';
 
-    // Inject the visual container directly into the source field's render array.
+    // Inject the visual container directly into the source field's render
+    // array.
     $form[$source_field]['leap_replacement_container'] = [
       '#type' => 'details',
-      '#title' => t('Replace File'),
+      '#title' => $this->t('Replace File'),
       '#open' => TRUE,
       '#weight' => 100,
       '#attributes' => ['class' => ['leap-file-manager-ui']],
     ];
 
     // --- UI RECOVERY FOR STAGED FILES ---
-    // If a replacement is already pending, show a status message and cancellation toggle.
+    // If a replacement is already pending, show a status message and
+    // cancellation toggle.
     if (!$media->get(self::STAGED_FIELD)->isEmpty()) {
       /** @var \Drupal\file\FileInterface $staged_file */
       $staged_file = $media->get(self::STAGED_FIELD)->entity;
@@ -126,22 +134,23 @@ final class MediaFormHandler {
         $staged_uri = $staged_file->getFileUri();
         $is_missing = !file_exists($staged_uri);
 
-        // Ghost File Warning: High-priority error if disk is out of sync with DB.
+        // Ghost File Warning: High-priority error if disk is out of sync with
+        // DB.
         if ($is_missing) {
           $form[$source_field]['leap_replacement_container']['staged_info'] = [
-            '#markup' => '<div class="messages messages--error" style="margin-bottom: 1em;"><strong>' . t('Critical Error:') . '</strong> ' . t('The pending replacement file (@file) is missing from the server. This can happen during database syncs. You MUST cancel this replacement or upload a new file before publishing.', ['@file' => $staged_file->getFilename()]) . '</div>',
+            '#markup' => '<div class="messages messages--error" style="margin-bottom: 1em;"><strong>' . $this->t('Critical Error:') . '</strong> ' . $this->t('The pending replacement file (@file) is missing from the server. This can happen during database syncs. You MUST cancel this replacement or upload a new file before publishing.', ['@file' => $staged_file->getFilename()]) . '</div>',
           ];
         }
         else {
           $form[$source_field]['leap_replacement_container']['staged_info'] = [
-            '#markup' => '<div class="messages messages--warning" style="margin-bottom: 1em;"><strong>' . t('Pending Replacement:') . '</strong> ' . $staged_file->getFilename() . '<br><small>' . t('This file is staged and will overwrite the live file when this revision is Published.') . '</small></div>',
+            '#markup' => '<div class="messages messages--warning" style="margin-bottom: 1em;"><strong>' . $this->t('Pending Replacement:') . '</strong> ' . Html::escape($staged_file->getFilename()) . '<br><small>' . $this->t('This file is staged and will overwrite the live file when this revision is Published.') . '</small></div>',
           ];
         }
 
         $form[$source_field]['leap_replacement_container'][self::CANCEL_STAGED_FIELD] = [
           '#type' => 'checkbox',
-          '#title' => t('Cancel and remove this staged replacement file.'),
-          '#description' => t('Checking this will delete the pending file upon saving.'),
+          '#title' => $this->t('Cancel and remove this staged replacement file.'),
+          '#description' => $this->t('Checking this will delete the pending file upon saving.'),
         ];
       }
     }
@@ -149,8 +158,8 @@ final class MediaFormHandler {
     // The raw file upload input.
     $form[$source_field]['leap_replacement_container'][self::PSEUDO_REPLACEMENT_FIELD] = [
       '#type' => 'file',
-      '#title' => t('Upload a new file'),
-      '#description' => t('It replaces the live file when this revision is published, keeping the same link. The previous file is then deleted for good: reverting to an earlier revision restores its text, but the document keeps its current file. Allowed types: %ext.', [
+      '#title' => $this->t('Upload a new file'),
+      '#description' => $this->t('It replaces the live file when this revision is published, keeping the same link. The previous file is then deleted for good: reverting to an earlier revision restores its text, but the document keeps its current file. Allowed types: %ext.', [
         '%ext' => $extensions,
       ]),
       '#attributes' => [
@@ -158,7 +167,8 @@ final class MediaFormHandler {
       ],
     ];
 
-    // Move the actual DB fields into the visual container and apply States logic.
+    // Move the actual DB fields into the visual container and apply States
+    // logic.
     if (isset($form[self::KEEP_ORIGINAL_FIELD])) {
       $form[$source_field]['leap_replacement_container'][self::KEEP_ORIGINAL_FIELD] = $form[self::KEEP_ORIGINAL_FIELD];
       unset($form[self::KEEP_ORIGINAL_FIELD]);
@@ -188,13 +198,15 @@ final class MediaFormHandler {
    * Custom #process callback to surgically lock the source field widget.
    */
   public static function applySurgicalLockdown(array &$element, FormStateInterface $form_state, array &$complete_form): array {
-    // 1. Hide the Remove button (physical deletion is managed by the orchestrator).
+    // 1. Hide the Remove button (physical deletion is managed by the
+    // orchestrator).
     if (isset($element['remove_button'])) {
       $element['remove_button']['#access'] = FALSE;
     }
 
     // 2. Strip required validation from metadata fields (Alt/Title).
-    // This allows the user to save the form even if the main source widget is "locked."
+    // This allows the user to save the form even if the main source widget is
+    // "locked."
     if (isset($element['alt'])) {
       $element['alt']['#required'] = FALSE;
       $element['alt']['#element_validate'] = [];
@@ -227,22 +239,18 @@ final class MediaFormHandler {
       return;
     }
 
-    $settings = $media->getFieldDefinition($source_field)->getSettings();
-
-    // Validate Extension.
-    $allowed_extensions = explode(' ', $settings['file_extensions'] ?? '');
-    $extension = strtolower($upload->getClientOriginalExtension());
-    if (!in_array($extension, $allowed_extensions, TRUE)) {
-      $form_state->setErrorByName(self::PSEUDO_REPLACEMENT_FIELD, t('Only files with the following extensions are allowed: %ext.', ['%ext' => $settings['file_extensions']]));
-    }
-
-    // Validate Size.
-    $max_size = $settings['max_filesize'] ?? '';
-    if (!empty($max_size)) {
-      $bytes = Bytes::toNumber($max_size);
-      if ($upload->getSize() > $bytes) {
-        $form_state->setErrorByName(self::PSEUDO_REPLACEMENT_FIELD, t('The file is too large. Maximum size allowed is %size.', ['%size' => ByteSizeMarkup::create($bytes)]));
-      }
+    // Run the source field's own upload validators (extension, size, image
+    // checks) plus core's file name length check, as core's upload handler
+    // does.
+    $file = File::create([
+      'uri' => $upload->getRealPath(),
+      'filename' => $upload->getClientOriginalName(),
+      'filesize' => $upload->getSize(),
+    ]);
+    $validators = $media->get($source_field)->first()->getUploadValidators();
+    $validators['FileNameLength'] = [];
+    foreach (\Drupal::service('file.validator')->validate($file, $validators) as $violation) {
+      $form_state->setErrorByName(self::PSEUDO_REPLACEMENT_FIELD, $violation->getMessage());
     }
   }
 
@@ -297,9 +305,6 @@ final class MediaFormHandler {
       return;
     }
 
-    $manager = \Drupal::service('leap_file_manager.manager');
-    $source_field = $manager->discoverSourceField($media);
-
     /** @var \Symfony\Component\HttpFoundation\File\UploadedFile|null $upload */
     $upload = $all_files[self::PSEUDO_REPLACEMENT_FIELD] ?? NULL;
 
@@ -307,7 +312,8 @@ final class MediaFormHandler {
       return;
     }
 
-    // IMPLICIT CANCEL: If they uploaded a new file, delete any old pending staged file.
+    // IMPLICIT CANCEL: If they uploaded a new file, delete any old pending
+    // staged file.
     if ($media->hasField(self::STAGED_FIELD) && !$media->get(self::STAGED_FIELD)->isEmpty()) {
       $staged_file = $media->get(self::STAGED_FIELD)->entity;
       if ($staged_file) {
@@ -317,19 +323,15 @@ final class MediaFormHandler {
     }
 
     $manager = \Drupal::service('leap_file_manager.manager');
+    $settings = $media->getFieldDefinition($manager->discoverSourceField($media))->getSettings();
 
-    // 1. Sanitize the filename exactly as Drupal Core does.
-    $original_name = $upload->getClientOriginalName();
-    $pathinfo = pathinfo($original_name);
-    $extension = strtolower($pathinfo['extension'] ?? '');
-
-    $event = new FileUploadSanitizeNameEvent($original_name, $extension);
+    // 1. Sanitize the filename exactly as core does, against the field's
+    // allowed extensions.
+    $event = new FileUploadSanitizeNameEvent($upload->getClientOriginalName(), $settings['file_extensions'] ?? '');
     \Drupal::service('event_dispatcher')->dispatch($event);
     $sanitized_name = $event->getFilename();
 
     // 2. Determine target directory based on source field pattern.
-    $source_field = $manager->discoverSourceField($media);
-    $settings = $media->getFieldDefinition($source_field)->getSettings();
     $sub_directory = $settings['file_directory'] ?? '';
 
     if (!empty($sub_directory)) {
@@ -345,25 +347,15 @@ final class MediaFormHandler {
     // Ensure the directory is created using our bulletproof helper.
     $manager->ensureDirectoryExists($destination);
 
-    // Bypass Drupal's brittle stream wrapper copy which fails if parent dirs have strict permissions.
-    $scheme = \Drupal::service('stream_wrapper_manager')->getScheme($destination);
-    $real_destination = NULL;
-    if ($scheme) {
-      $base_real = \Drupal::service('file_system')->realpath($scheme . '://');
-      if ($base_real) {
-        $relative = (string) preg_replace('|^[a-z0-9-]+://|', '', $destination);
-        $real_destination = $base_real . '/' . $relative;
-      }
-    }
-
-    if ($real_destination && move_uploaded_file($upload->getRealPath(), $real_destination)) {
-      @chmod($real_destination, 0666);
+    $file_system = \Drupal::service('file_system');
+    if ($file_system->moveUploadedFile($upload->getRealPath(), $destination)) {
+      $file_system->chmod($destination);
       $file = File::create([
         'uri' => $destination,
         // Keep the uploaded name; publication derives the final name from it.
         'filename' => $sanitized_name,
         'uid' => \Drupal::currentUser()->id(),
-      // Temporary until promoted to live.
+        // Temporary until promoted to live.
         'status' => 0,
       ]);
       $file->save();
@@ -373,12 +365,13 @@ final class MediaFormHandler {
         // Update the entity in memory for immediate hooks.
         $media->set(self::STAGED_FIELD, ['target_id' => $file->id()]);
 
-        // CRITICAL: Inject into form_state values so it survives EntityForm::buildEntity().
+        // CRITICAL: Inject into form_state values so it survives
+        // EntityForm::buildEntity().
         $form_state->setValue(self::STAGED_FIELD, [['target_id' => $file->id()]]);
       }
     }
     else {
-      \Drupal::logger('leap_file_manager')->error('Failed to move uploaded file natively to: @dest', ['@dest' => $real_destination]);
+      \Drupal::logger('leap_file_manager')->error('Failed to move uploaded file to: @dest', ['@dest' => $destination]);
     }
   }
 

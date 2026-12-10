@@ -1,6 +1,7 @@
 {
     "name": "splashfrog/leap_file_manager",
-    "description": "Enterprise media file replacement, safe staging, and SEO-preservation for Drupal.",
+    "description": "Replace a media file in Drupal and keep its URL. Replacements stay private until the media is published.",
+    "homepage": "https://github.com/SplashFrog/leap-drupal-file-manager",
     "type": "drupal-module",
     "license": "GPL-2.0-or-later",
     "authors": [
@@ -9,7 +10,6 @@
             "homepage": "https://splashfrog.com"
         }
     ],
-    "minimum-stability": "dev",
     "require": {
         "php": ">=8.3",
         "drupal/core": "^11.3"
