@@ -341,16 +341,44 @@ final class MediaFileManagerTest extends KernelTestBase {
   }
 
   /**
+   * The public fallback directory denies web access once files go there.
+   */
+  public function testFallbackDirectoryDeniesWebAccess(): void {
+    $this->useEngine(FALSE);
+    $media = $this->createMedia($this->createFile('public://documents/h.pdf', 'H'), 'published');
+    $this->saveMedia($media, ['moderation_state' => 'archived']);
+
+    $htaccess = file_get_contents('public://private-files/.htaccess');
+    $this->assertStringContainsString('Require all denied', $htaccess);
+  }
+
+  /**
    * An oversized replacement upload fails validation instead of erroring.
    */
   public function testOversizedReplacementIsRejected(): void {
     $field = FieldConfig::loadByName('media', 'document', $this->sourceField);
     $field->setSetting('max_filesize', '1 KB')->save();
+    $errors = $this->validateUpload('big.pdf', str_repeat('x', 2048));
+    $this->assertStringContainsString('1 KB', $errors);
+  }
+
+  /**
+   * A replacement with an extension the source field does not allow fails.
+   */
+  public function testDisallowedExtensionIsRejected(): void {
+    $errors = $this->validateUpload('shell.php', '<?php echo 1;');
+    $this->assertStringContainsString('Only files with the following extensions are allowed', $errors);
+  }
+
+  /**
+   * Runs the replacement validator on an upload and returns its errors.
+   */
+  private function validateUpload(string $name, string $content): string {
     $media = $this->createMedia($this->createFile('public://documents/i.pdf', 'I'), 'published');
 
-    $path = $this->siteDirectory . '/big.pdf';
-    file_put_contents($path, str_repeat('x', 2048));
-    $upload = new UploadedFile($path, 'big.pdf', 'application/pdf', UPLOAD_ERR_OK, TRUE);
+    $path = $this->siteDirectory . '/' . $name;
+    file_put_contents($path, $content);
+    $upload = new UploadedFile($path, $name, NULL, UPLOAD_ERR_OK, TRUE);
     $files = ['files' => [MediaFormHandler::PSEUDO_REPLACEMENT_FIELD => $upload]];
     $request_stack = $this->container->get('request_stack');
     // Duplicate the current request so the upload request keeps its session.
@@ -364,7 +392,7 @@ final class MediaFileManagerTest extends KernelTestBase {
 
     $errors = $form_state->getErrors();
     $this->assertArrayHasKey(MediaFormHandler::PSEUDO_REPLACEMENT_FIELD, $errors);
-    $this->assertStringContainsString('1 KB', (string) $errors[MediaFormHandler::PSEUDO_REPLACEMENT_FIELD]);
+    return (string) $errors[MediaFormHandler::PSEUDO_REPLACEMENT_FIELD];
   }
 
   /**

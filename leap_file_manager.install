@@ -2,27 +2,37 @@
 
 /**
  * @file
+ * Install and update functions for the Leap File Manager module.
  */
 
 declare(strict_types=1);
 
-/**
- * @file
- * Installation and update functions for the Splash Frog File Manager module.
- */
+use Drupal\Component\FileSecurity\FileSecurity;
+use Drupal\Component\Utility\Html;
 
 /**
  * Implements hook_install().
  *
- * Provides a post-installation messenger alert with the required Drush recipe
- * command to attach the necessary workflow fields to media bundles.
+ * Tells the site builder which recipe attaches the fields to media types.
  */
 function leap_file_manager_install(): void {
-  // Dynamically determine the path for the recipe command.
   $module_path = \Drupal::service('extension.list.module')->getPath('leap_file_manager');
-  $command = "drush recipe $module_path/recipes/leap_file_manager";
 
-  \Drupal::messenger()->addWarning(t('The Splash Frog File Manager module has been enabled. <strong>To complete the setup and attach the replacement fields to your media types, you must apply the associated recipe:</strong><br><br><code>@command</code>', [
-    '@command' => $command,
+  \Drupal::messenger()->addWarning(t('Leap File Manager is enabled. <strong>To attach the replacement fields to your media types, apply its recipe:</strong><br><br><code>@command</code>', [
+    '@command' => 'drush recipe ' . $module_path . '/recipes/leap_file_manager',
   ]));
+}
+
+/**
+ * Deny web access to the public fallback directory.
+ */
+function leap_file_manager_update_11001(): string {
+  $path = trim((string) \Drupal::config('leap_file_manager.settings')->get('public_fallback_path'), '/');
+  $directory = 'public://' . $path;
+  if ($path === '' || !is_dir($directory)) {
+    return (string) t('No fallback directory to protect.');
+  }
+  // Replace the earlier noindex-only file with core's deny-all version.
+  FileSecurity::writeHtaccess($directory, TRUE, TRUE);
+  return (string) t('Replaced the .htaccess file in %dir with one that denies web access.', ['%dir' => Html::escape($directory)]);
 }

@@ -1,8 +1,8 @@
 name: 'Splash Frog - File Manager'
 core_version_requirement: ^11.3
 type: module
-version: '1.0.0'
-description: 'Enterprise file replacement, safe staging, and visibility enforcement for media entities.'
+version: '1.1.0'
+description: 'Replace a media file and keep its URL. Replacements stay private until the media is published.'
 package: 'Splash Frog'
 configure: leap_file_manager.settings
 dependencies:

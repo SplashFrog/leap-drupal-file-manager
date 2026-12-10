@@ -2,18 +2,17 @@
 
 /**
  * @file
- */
-
-declare(strict_types=1);
-
-/**
- * @file
- * Hook implementations for the Splash Frog File Manager module.
+ * Hook implementations for the Leap File Manager module.
  *
  * This file serves as the procedural "glue" connecting Drupal core hooks
  * to the object-oriented orchestrator and form handler services. It manages
  * entity lifecycle events, UI alterations, and global cache-busting.
  */
+
+declare(strict_types=1);
+
+use Drupal\Component\Utility\Html;
+use Drupal\Core\Url;
 
 use Drupal\Core\Routing\RouteMatchInterface;
 use Drupal\Core\Form\FormStateInterface;
@@ -29,15 +28,17 @@ use Drupal\media\MediaInterface;
 function leap_file_manager_help(string $route_name, RouteMatchInterface $route_match): string {
   if ($route_name === 'help.page.leap_file_manager') {
     $module_path = \Drupal::service('extension.list.module')->getPath('leap_file_manager');
-    $command = "drush recipe $module_path/recipes/leap_file_manager";
+    $command = 'drush recipe ' . $module_path . '/recipes/leap_file_manager';
 
     $output = '<h3>' . t('About') . '</h3>';
-    $output .= '<p>' . t('The Splash Frog File Manager module provides an enterprise-grade solution for managing media file replacements without destroying SEO value.') . '</p>';
+    $output .= '<p>' . t('Leap File Manager replaces media files in place, so a document keeps its URL when its file changes.') . '</p>';
     $output .= '<h3>' . t('Installation Instructions') . '</h3>';
     $output .= '<p>' . t('To complete the setup and attach the replacement and rename fields to your media types, you must run the following Drush command from your project root:') . '</p>';
-    $output .= '<pre><code>' . $command . '</code></pre>';
+    $output .= '<pre><code>' . Html::escape($command) . '</code></pre>';
     $output .= '<h3>' . t('Configuration') . '</h3>';
-    $output .= '<p>' . t('You can configure the secure file system and fallback paths on the <a href="/admin/config/media/leap-file-manager">File Manager Settings page</a>.') . '</p>';
+    $output .= '<p>' . t('You can configure the secure file system and fallback paths on the <a href=":url">File Manager Settings page</a>.', [
+      ':url' => Url::fromRoute('leap_file_manager.settings')->toString(),
+    ]) . '</p>';
 
     return $output;
   }

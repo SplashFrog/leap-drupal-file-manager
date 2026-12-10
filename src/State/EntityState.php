@@ -17,7 +17,8 @@ readonly class EntityState {
    * Constructs an EntityState object.
    *
    * @param bool $isPublishedState
-   *   TRUE if the entity is currently in a published state (visible to the public).
+   *   TRUE if the entity is currently in a published state (visible to the
+   *   public).
    * @param bool $isForwardRevision
    *   TRUE if the entity is in a forward revision state (e.g., Draft, Review).
    *   This usually means a different "live" default revision currently exists.

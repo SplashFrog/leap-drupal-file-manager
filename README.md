@@ -1,106 +1,162 @@
-# Splash Frog - LEAP File Manager
+# Leap File Manager
 
-**Enterprise-grade media file replacement, safe staging, and SEO-preservation for Drupal 11.**
+Replace a media file in Drupal and keep its URL.
 
-The LEAP File Manager solves the "Versioned Filename" problem in Drupal Core. By default, when you replace a file in Drupal, it creates a new file record (e.g., `image_0.jpg`), which destroys SEO backlinks and results in stale assets on the disk. 
+When you replace a file in core Drupal, the new upload gets a new name
+(`report_0.pdf`), so links, bookmarks and search results that point at the old
+URL break. Leap File Manager overwrites the file in place instead. The
+replacement stays private until the media is published, and a cache-busting
+query string makes browsers and CDNs pick up the new version.
 
-This module provides a robust orchestrator that performs **physical file overwrites**, allowing you to update media content while maintaining 100% identical URLs for SEO longevity.
+For a full description of the module, visit the
+[project page](https://github.com/SplashFrog/leap-drupal-file-manager).
 
----
+Submit bug reports and feature suggestions, or track changes, in the
+[issue queue](https://github.com/SplashFrog/leap-drupal-file-manager/issues).
 
-## ✨ Key Features
 
-- **SEO Preservation:** Physically overwrites existing files to maintain identical URLs.
-- **Safe Staging:** Replacement files are stored in a secure, non-public directory until the Media entity is officially *Published*. A staged upload always gets a name that is free on disk and in `file_managed`, so it can never overwrite another file.
-- **Collision-Safe Moves:** Every move (replacement, rename, publish/unpublish) is guarded so a file never takes over another file entity's record — core's `FileRepository::move()` with `Replace` would otherwise adopt that record and delete the moved file. Colliding moves get the next free `_N` name and log a warning.
-- **"Chameleon" UI:** Injects a custom replacement upload container directly into standard Media forms.
-- **Surgical Lockdown:** Prevents editors from accidentally deleting "Live" files via the standard Drupal widget.
-- **Dual-Engine Transfer:** Hot-swaps between `DrupalNativeTransfer` (for private stream wrappers) and `ManualTransfer` (native PHP logic for Docker/DDEV/Restricted environments).
-- **Auto Cache-Busting:** Appends a persistent `?v=[mtime]` timestamp to images and document links to force browser/CDN refreshes without a hard refresh.
-- **Ghost File Protection:** A 3-layer defense system that prevents physical file deletion if the replacement file is missing from the server.
-- **Metadata Merging:** Automatically flushes stale image dimensions and focal point data during replacement to ensure native thumbnail regeneration.
+## Table of contents
 
-> **For editors:** replacing a file keeps its link but deletes the previous file once the replacement is published. Reverting to a revision from before a replacement restores that revision's text and metadata, but the document **keeps its current file** (a warning says so) — to bring an old version back, re-upload it as a new replacement. The *Replace File* upload description says the same on the form.
+- Requirements
+- Installation
+- Configuration
+- Security
+- How it works
+- Tests
+- Maintainers
 
----
 
-## 🛠️ Requirements
+## Requirements
 
-- **Drupal:** ^11.3
-- **PHP:** >=8.3
-- **Modules:** `media`, `file`, `content_moderation` (optional but recommended).
+- Drupal core `^11.3` and PHP 8.3 or later.
+- Core modules: Media, File and Content Moderation.
+- A private file system (`private://`) is strongly recommended. See
+  [Security](#security).
 
----
 
-## 🚀 Installation & Setup
+## Installation
 
-1. **Enable the Module:**
+1. Require the module with Composer:
+
    ```bash
-   ddev drush en leap_file_manager
+   composer require splashfrog/leap_file_manager
    ```
-2. **Apply the Fields Recipe:**
-   The module uses a "Double-Key" opt-in system. It will not touch any media type unless it has the internal tracker field attached. Run the provided recipe to attach these fields to your bundles:
+
+2. Enable it:
+
    ```bash
-   ddev drush recipe modules/custom/leap_file_manager/recipes/leap_file_manager
+   drush en leap_file_manager
    ```
-3. **Configure Storage:**
-   Go to `/admin/config/media/leap-file-manager` to choose whether to use the `private://` stream wrapper or a custom public fallback directory for staged drafts.
 
----
+3. Apply the recipe that attaches the module's fields to the Audio, Document,
+   Image and Video media types. Run this from your web root (the folder that
+   holds `index.php`):
 
-## 🏗️ Architecture & Logic
+   ```bash
+   drush recipe modules/contrib/leap_file_manager/recipes/leap_file_manager
+   ```
 
-### 1. The "Double-Key" Opt-in (`isManaged`)
-The module is designed to be non-intrusive. It evaluates every media entity via the `isManaged()` method:
-- **Key 1:** Does the Media bundle have the `field_leap_staged_file` tracker?
-- **Key 2:** Does the Media bundle have a valid physical file source field (e.g., Image or File)?
+The module only manages media types that have the `field_leap_staged_file`
+field, so nothing changes for other media types.
 
-If both keys aren't present, the module bails out, allowing standard Drupal behavior to take over.
 
-### 2. Field Definitions
+## Configuration
 
-| Field Machine Name | Role | Requirement |
-| :--- | :--- | :--- |
-| `field_leap_staged_file` | **The Tracker.** Stores the FID of the replacement file while it's in Draft mode. | **Required for Opt-in** |
-| `field_leap_keep_original` | **SEO Toggle.** If checked (default), the module forces the new file to take the old one's name. | Optional |
-| `field_leap_rename_file` | **Rename Field.** Allows the editor to physically rename the file on disk. | Optional |
+Go to *Configuration > Media > Leap File Manager*
+(`/admin/config/media/leap-file-manager`). The page needs the *Administer Leap
+File Manager* permission.
 
-### 3. The "Chameleon" Form UI
-When editing a managed Media entity, the `MediaFormHandler` performs a "Surgical Lockdown":
-- The **Remove** button on the original file widget is hidden.
-- The **Alt/Title** fields are made non-required at the widget level to allow saves during replacement.
-- A **"Replace File"** details container is injected at the bottom of the source field.
+- **Use Private File System**: store staged replacements and unpublished files
+  in `private://`. Configure `$settings['file_private_path']` in
+  `settings.php` first.
+- **Public Fallback Path**: the folder inside `public://` that is used when the
+  private file system is off or not configured. Letters, numbers, hyphens and
+  underscores only, with `/` between folder names.
 
-### 4. The 3-Layer Ghost File Defense
-To prevent accidental data loss (deleting the old file when the new one is missing), the module implements:
-1. **The Shield:** Form validation blocks the "Publish" action if the staged file is missing from the disk.
-2. **The Safety Net:** The orchestrator reorders operations to move the new file *before* deleting the old one.
-3. **The Broom:** If a move fails, the orchestrator detaches the broken FID from the entity to prevent a loop of errors.
 
----
+## Security
 
-## 👨‍💻 Developer Information
+With the private file system, unpublished and archived files are served only
+through Drupal's access checks.
 
-### Custom Strategies
-The module uses the **Strategy Pattern** to handle different media types. 
-- `ImageStrategy`: Handles dimension clearing (`width`/`height`) and Image Style flushing.
-- `FileStrategy`: Handles generic thumbnails and icons for PDFs/Documents.
+Without it, they move to the public fallback folder. The module writes core's
+deny-all `.htaccess` file there, which Apache honors. Other web servers, such as
+nginx, ignore `.htaccess` and serve these files to anyone who knows the URL.
+The status report shows a warning while the fallback is in use. Configure the
+private file system on any site where unpublished files must stay private.
 
-### Transfer Engines
-- `DrupalNativeTransfer`: Uses `FileRepository::move`. Best for sites with a properly configured `private://` system and standard directory permissions.
-- `ManualTransfer`: Uses native PHP `rename()` and direct SQL updates. This is the "Sledgehammer" engine designed to bypass brittle stream wrapper permission issues in heavily restricted or deeply nested public-folder environments.
 
-### Cache Busting
-The module implements `hook_preprocess_image` and `hook_preprocess_file_link`. It calculates the physical `filemtime` of the source file and appends it as a query string (`?v=12345`). This ensures that as soon as a file is replaced, every visitor to the site sees the updated version immediately.
+## How it works
 
-### Tests
-`tests/src/Kernel/MediaFileManagerTest.php` runs every scenario against both transfer engines and needs no site configuration:
+### Fields
+
+| Field | Purpose |
+| :--- | :--- |
+| `field_leap_staged_file` | Holds the replacement until it is published. Its presence opts a media type in. |
+| `field_leap_keep_original` | Keep the current file name when replacing (on by default). |
+| `field_leap_rename_file` | Rename the file on disk. |
+
+### The edit form
+
+On a managed media item's edit form, the module:
+
+- hides the *Remove* button on the current file, so editors cannot delete the
+  live file by accident;
+- adds a *Replace File* section with an upload field;
+- checks the upload against the source field's allowed extensions, maximum size
+  and (for images) image rules, using core's file validators.
+
+### Saving
+
+1. **Staging.** An upload is saved under the secure location with a name that is
+   free on disk and in `file_managed`, so it can never overwrite another file.
+   A draft only references the staged file; the live file is untouched.
+2. **Publishing.** The staged file replaces the live one under the original
+   name (or the new name, if one was entered). The previous file is deleted
+   only after the replacement is in place.
+3. **Visibility.** Every save moves the file to match the moderation state:
+   public when published, secure otherwise.
+4. **Clean-up.** The old file record is deleted, image style derivatives are
+   flushed and, when the Purge module is installed, the file URL is queued for
+   CDN invalidation.
+
+Every move checks whether another file record already owns the destination. If
+one does, the file gets the next free `_N` name and a warning is logged, instead
+of taking over that record.
+
+### Transfer engines
+
+- `DrupalNativeTransfer` uses core's file repository. It is used when the
+  private file system is on and available.
+- `ManualTransfer` renames files on disk and updates the `file_managed` row
+  directly through the database API. It is used with the public fallback, where
+  core's move would re-use or delete the record at the destination.
+
+### Cache busting
+
+Images and file links get a `?v=<modification time>` query string, so browsers
+and CDNs fetch the new file even though its name did not change.
+
+### Replacing retires the previous file
+
+A revision stores only a file ID, so earlier revisions keep their text and
+metadata but not their file. Reverting to a revision from before a replacement
+keeps the current file and shows the editor a warning. To bring back an older
+file, upload it as a new replacement.
+
+
+## Tests
+
+The kernel test runs every scenario against both transfer engines and needs no
+site configuration. From the web root:
+
 ```bash
-SIMPLETEST_DB=sqlite://localhost//tmp/leap-kernel.sqlite vendor/bin/phpunit -c core/phpunit.xml.dist modules/custom/leap_file_manager/tests/src/Kernel/MediaFileManagerTest.php
+SIMPLETEST_DB=sqlite://localhost//tmp/leap-kernel.sqlite \
+  ../vendor/bin/phpunit -c core/phpunit.xml.dist \
+  modules/contrib/leap_file_manager/tests/src/Kernel/MediaFileManagerTest.php
 ```
-(Run from the web root; adjust the module path to where it is installed.)
 
----
 
-## 🛡️ License
-This module is part of the Splash Frog Ecosystem, the Drupal Ecosystem, and is provided under the GPL-2.0-or-later License.
+## Maintainers
+
+- Michael Palmer, [Splash Frog](https://splashfrog.com)

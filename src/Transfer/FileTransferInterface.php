@@ -34,7 +34,8 @@ interface FileTransferInterface {
    *   The collision handling mode.
    *
    * @return \Drupal\file\FileInterface|null
-   *   The updated file entity, or NULL if the move failed due to permissions or collision.
+   *   The updated file entity, or NULL if the move failed due to permissions
+   *   or collision.
    *
    * @throws \RuntimeException
    *   Thrown if the source file does not exist on the physical disk.
