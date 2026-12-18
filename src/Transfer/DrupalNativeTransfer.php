@@ -38,7 +38,7 @@ final class DrupalNativeTransfer implements FileTransferInterface {
    * {@inheritdoc}
    */
   public function ensureDirectory(string $uri): void {
-    $dir = dirname($uri);
+    $dir = $this->fileSystem->dirname($uri);
     $this->fileSystem->prepareDirectory($dir, FileSystemInterface::CREATE_DIRECTORY | FileSystemInterface::MODIFY_PERMISSIONS);
   }
 

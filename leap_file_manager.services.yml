@@ -1,4 +1,10 @@
+parameters:
+  leap_file_manager.skip_procedural_hook_scan: true
+
 services:
+  _defaults:
+    autoconfigure: true
+
   # The Core Orchestrator
   leap_file_manager.manager:
     class: Drupal\leap_file_manager\MediaFileManager
@@ -18,6 +24,7 @@ services:
       - '@?purge.queuers'
       - '@?purge.queue'
       - '@?purge.invalidations'
+      - '@?Drupal\file_mdm\FileMetadataManagerInterface'
 
   # The UI Guardrails
   leap_file_manager.form_handler:
@@ -30,7 +37,7 @@ services:
   leap_file_manager.state_analyzer:
     class: Drupal\leap_file_manager\State\StateAnalyzer
     arguments:
-      - '@content_moderation.moderation_information'
+      - '@?content_moderation.moderation_information'
       - '@logger.factory'
 
   # The Media Type Strategy Factory
@@ -38,3 +45,6 @@ services:
     class: Drupal\leap_file_manager\Strategy\StrategyFactory
     arguments:
       - '@logger.factory'
+      - '@Drupal\image\ImageDerivativeUtilities'
+      - '@entity_type.manager'
+      - '@config.factory'

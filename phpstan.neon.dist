@@ -1,0 +1,7 @@
+parameters:
+  level: 1
+  paths:
+    - src
+    - tests
+    - leap_file_manager.module
+    - leap_file_manager.install

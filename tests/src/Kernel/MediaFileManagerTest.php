@@ -5,13 +5,20 @@ declare(strict_types=1);
 namespace Drupal\Tests\leap_file_manager\Kernel;
 
 use Drupal\Core\DependencyInjection\ContainerBuilder;
+use Drupal\Core\File\FileExists;
+use Drupal\Core\File\FileSystem;
 use Drupal\Core\File\FileSystemInterface;
 use Drupal\Core\Form\FormState;
+use Drupal\Core\Image\Image;
+use Drupal\Core\Image\ImageFactory;
+use Drupal\Core\Image\ImageInterface;
+use Drupal\Core\ImageToolkit\ImageToolkitInterface;
 use Drupal\Core\StreamWrapper\PrivateStream;
 use Drupal\field\Entity\FieldConfig;
 use Drupal\field\Entity\FieldStorageConfig;
 use Drupal\file\Entity\File;
 use Drupal\file\FileInterface;
+use Drupal\image\Entity\ImageStyle;
 use Drupal\KernelTests\KernelTestBase;
 use Drupal\leap_file_manager\Form\MediaFormHandler;
 use Drupal\leap_file_manager\MediaFileManager;
@@ -19,6 +26,7 @@ use Drupal\media\Entity\Media;
 use Drupal\media\MediaInterface;
 use Drupal\Tests\content_moderation\Traits\ContentModerationTestTrait;
 use Drupal\Tests\media\Traits\MediaTypeCreationTrait;
+use Drupal\user\Entity\User;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -63,12 +71,19 @@ final class MediaFileManagerTest extends KernelTestBase {
   private string $sourceField;
 
   /**
+   * In-test file metadata cache emulating file_mdm.
+   */
+  private object $fileMetadataCache;
+
+  /**
    * {@inheritdoc}
    */
   public function register(ContainerBuilder $container): void {
     parent::register($container);
     $container->register('stream_wrapper.private', PrivateStream::class)
       ->addTag('stream_wrapper', ['scheme' => 'private']);
+    $container->register('Drupal\file_mdm\FileMetadataManagerInterface')
+      ->setSynthetic(TRUE);
   }
 
   /**
@@ -77,6 +92,41 @@ final class MediaFileManagerTest extends KernelTestBase {
   protected function setUp(): void {
     parent::setUp();
     $this->setSetting('file_private_path', $this->siteDirectory . '/private');
+
+    $this->fileMetadataCache = new class() {
+
+      /**
+       * Cached dimensions keyed by URI.
+       *
+       * @var array<string, array{int, int}>
+       */
+      public array $cached = [];
+
+      /**
+       * In-memory loaded metadata keyed by URI.
+       *
+       * @var array<string, array{int, int}>
+       */
+      public array $loaded = [];
+
+      /**
+       * Deletes persisted cached metadata for a URI.
+       */
+      public function deleteCachedMetadata(string $uri): bool {
+        unset($this->cached[$uri]);
+        return TRUE;
+      }
+
+      /**
+       * Releases in-memory metadata for a URI.
+       */
+      public function release(string $uri): bool {
+        unset($this->loaded[$uri]);
+        return TRUE;
+      }
+
+    };
+    $this->container->set('Drupal\file_mdm\FileMetadataManagerInterface', $this->fileMetadataCache);
 
     $this->installEntitySchema('user');
     $this->installEntitySchema('file');
@@ -414,6 +464,293 @@ final class MediaFileManagerTest extends KernelTestBase {
     // Names without an extension.
     $this->createFile('public://documents/README', 'x');
     $this->assertSame('public://documents/README_0', $manager->getAvailableUri('public://documents/README'));
+  }
+
+  /**
+   * Replacing and renaming a file at the stream root preserves the scheme URI.
+   */
+  #[DataProvider('engines')]
+  public function testStreamRootReplaceAndRename(bool $native): void {
+    $this->useEngine($native);
+    $original = $this->createFile('public://root.pdf', 'ORIGINAL');
+    $media = $this->createMedia($original, 'published');
+    $staged = $this->createFile($this->secure('root.pdf'), 'REPLACEMENT', self::TEMPORARY);
+
+    $this->saveMedia($media, [
+      'field_leap_staged_file' => $staged->id(),
+      'field_leap_keep_original' => TRUE,
+      'moderation_state' => 'published',
+    ]);
+    $this->assertMediaFile($media, $staged->id(), 'public://root.pdf', 'REPLACEMENT');
+    $this->assertNull($this->fileRecord($original->id()));
+
+    $this->saveMedia($media, [
+      'field_leap_rename_file' => 'root-renamed',
+      'moderation_state' => 'published',
+    ]);
+    $this->assertMediaFile($media, $staged->id(), 'public://root-renamed.pdf', 'REPLACEMENT');
+  }
+
+  /**
+   * Replacing an image flushes image style derivatives and updates metadata.
+   */
+  #[DataProvider('engines')]
+  public function testImageReplacementFlushesDerivatives(bool $native): void {
+    $this->useEngine($native);
+    $image_type = $this->createMediaType('image', ['id' => 'image']);
+    $image_field = $image_type->getSource()->getConfiguration()['source_field'];
+
+    $image_fields = [
+      'field_leap_staged_file' => [],
+      'field_leap_keep_original' => [['value' => 1]],
+      'field_leap_rename_file' => [],
+    ];
+    foreach ($image_fields as $name => $default) {
+      FieldConfig::create([
+        'field_name' => $name,
+        'entity_type' => 'media',
+        'bundle' => 'image',
+        'default_value' => $default,
+      ])->save();
+    }
+
+    $workflow = $this->container->get('entity_type.manager')->getStorage('workflow')->load('editorial');
+    $workflow->getTypePlugin()->addEntityTypeAndBundle('media', 'image');
+    $workflow->save();
+
+    $original = $this->createPngFile('public://images/photo.png', 20, 10);
+    $media = Media::create([
+      'bundle' => 'image',
+      'name' => 'Photo',
+      $image_field => ['target_id' => $original->id(), 'alt' => 'Original alt'],
+      'moderation_state' => 'published',
+    ]);
+    $media->save();
+
+    $style = ImageStyle::load('thumbnail');
+    $this->assertNotNull($style);
+    $derivative_uri = $style->buildUri('public://images/photo.png');
+    $this->assertTrue($style->createDerivative('public://images/photo.png', $derivative_uri));
+    $this->assertFileExists($derivative_uri);
+
+    $staged = $this->createPngFile($this->secure('images/photo.png'), 40, 30, self::TEMPORARY);
+    $this->saveMedia($media, [
+      'field_leap_staged_file' => $staged->id(),
+      'field_leap_keep_original' => TRUE,
+      'moderation_state' => 'published',
+    ]);
+
+    $reloaded = $this->reload($media);
+    $this->assertEquals($staged->id(), $reloaded->get($image_field)->target_id);
+    $this->assertSame('public://images/photo.png', $this->fileRecord($staged->id())->getFileUri());
+    $this->assertNull($this->fileRecord($original->id()));
+    $this->assertFileDoesNotExist($derivative_uri);
+    $this->assertEquals($staged->id(), $reloaded->get('thumbnail')->target_id);
+    $this->assertEquals(40, $reloaded->get($image_field)->width);
+    $this->assertEquals(30, $reloaded->get($image_field)->height);
+  }
+
+  /**
+   * Replacing an image via the media edit form updates stored dimensions.
+   *
+   * Also exercises a URI-keyed metadata cache (as file_mdm + imagemagick use)
+   * so stale cached dimensions for the overwritten URI must be invalidated
+   * before image dimensions and thumbnails are recalculated.
+   */
+  #[DataProvider('engines')]
+  public function testFormImageReplacementUpdatesDimensions(bool $native): void {
+    $this->useEngine($native);
+    $image_type = $this->createMediaType('image', ['id' => 'image']);
+    $image_field = $image_type->getSource()->getConfiguration()['source_field'];
+
+    $image_fields = [
+      'field_leap_staged_file' => [],
+      'field_leap_keep_original' => [['value' => 1]],
+      'field_leap_rename_file' => [],
+    ];
+    foreach ($image_fields as $name => $default) {
+      FieldConfig::create([
+        'field_name' => $name,
+        'entity_type' => 'media',
+        'bundle' => 'image',
+        'default_value' => $default,
+      ])->save();
+    }
+
+    $form_display = $this->container->get('entity_display.repository')->getFormDisplay('media', 'image');
+    $form_display
+      ->setComponent('name', ['type' => 'string_textfield', 'weight' => 0])
+      ->setComponent($image_field, ['type' => 'image_image', 'weight' => 1])
+      ->setComponent('field_leap_keep_original', ['type' => 'boolean_checkbox', 'weight' => 10])
+      ->setComponent('field_leap_rename_file', ['type' => 'string_textfield', 'weight' => 11])
+      ->setComponent('status', ['type' => 'boolean_checkbox', 'weight' => 100])
+      ->removeComponent('field_leap_staged_file')
+      ->save();
+
+    $original = $this->createPngFile('public://images/hero.png', 120, 60);
+    $media = Media::create([
+      'bundle' => 'image',
+      'name' => 'Hero',
+      $image_field => ['target_id' => $original->id(), 'alt' => 'Hero alt'],
+      'status' => TRUE,
+    ]);
+    $media->save();
+    $this->assertEquals(120, $this->reload($media)->get($image_field)->width);
+    $this->assertEquals(60, $this->reload($media)->get($image_field)->height);
+
+    // Emulate file_mdm + imagemagick caching image dimensions by URI: cache the
+    // original dimensions under 'public://images/hero.png' and keep returning
+    // them until deleteCachedMetadata() + release() are called for that URI.
+    $real_factory = $this->container->get('image.factory');
+    $caching_factory = new class($this->container->get('image.toolkit.manager'), $real_factory, $this->fileMetadataCache) extends ImageFactory {
+
+      /**
+       * Constructs a caching ImageFactory decorator.
+       */
+      public function __construct(
+        $toolkit_manager,
+        private readonly ImageFactory $inner,
+        private readonly object $metadataCache,
+      ) {
+        parent::__construct($toolkit_manager);
+      }
+
+      /**
+       * {@inheritdoc}
+       */
+      public function get($source = NULL, $toolkit_id = NULL): ImageInterface {
+        $image = $this->inner->get($source, $toolkit_id);
+        if (!is_string($source) || !$image->isValid()) {
+          return $image;
+        }
+        if (!isset($this->metadataCache->loaded[$source])) {
+          if (!isset($this->metadataCache->cached[$source])) {
+            $this->metadataCache->cached[$source] = [$image->getWidth(), $image->getHeight()];
+          }
+          $this->metadataCache->loaded[$source] = $this->metadataCache->cached[$source];
+        }
+        [$width, $height] = $this->metadataCache->loaded[$source];
+        return new class($this->toolkitManager->createInstance($image->getToolkitId()), $source, $width, $height) extends Image {
+
+          /**
+           * Constructs an image returning cached dimensions.
+           */
+          public function __construct(
+            ImageToolkitInterface $toolkit,
+            string $source,
+            private readonly int $cachedWidth,
+            private readonly int $cachedHeight,
+          ) {
+            parent::__construct($toolkit, $source);
+          }
+
+          /**
+           * {@inheritdoc}
+           */
+          public function getWidth(): ?int {
+            return $this->cachedWidth;
+          }
+
+          /**
+           * {@inheritdoc}
+           */
+          public function getHeight(): ?int {
+            return $this->cachedHeight;
+          }
+
+        };
+      }
+
+    };
+    $this->container->set('image.factory', $caching_factory);
+
+    // Allow MediaFormHandler::processReplacementFile() to move a non-HTTP
+    // uploaded test file in CLI PHPUnit.
+    $test_file_system = new class(
+      $this->container->get('stream_wrapper_manager'),
+      $this->container->get('settings'),
+    ) extends FileSystem {
+
+      /**
+       * {@inheritdoc}
+       */
+      public function moveUploadedFile($filename, $uri): bool {
+        return (bool) $this->move($filename, $uri, FileExists::Replace);
+      }
+
+    };
+    $this->container->set('file_system', $test_file_system);
+
+    // Warm the URI metadata cache as rendering the edit form preview does.
+    $warmed = $this->container->get('image.factory')->get('public://images/hero.png');
+    $this->assertSame(120, $warmed->getWidth());
+    $this->assertSame(60, $warmed->getHeight());
+
+    // Stage a 60x30 replacement upload through the pseudo-replacement input.
+    // Use a real filesystem path (not vfs://) because getRealPath() calls PHP
+    // realpath(), matching PHP's real $_FILES tmp_name behavior.
+    $upload_path = tempnam(sys_get_temp_dir(), 'leap_img_');
+    $img = imagecreatetruecolor(60, 30);
+    ob_start();
+    imagepng($img);
+    file_put_contents($upload_path, (string) ob_get_clean());
+    $upload = new UploadedFile($upload_path, 'replacement-hero.png', 'image/png', UPLOAD_ERR_OK, TRUE);
+    $request_stack = $this->container->get('request_stack');
+    $request_stack->push($request_stack->getCurrentRequest()->duplicate(
+      NULL,
+      NULL,
+      NULL,
+      NULL,
+      ['files' => [MediaFormHandler::PSEUDO_REPLACEMENT_FIELD => $upload]],
+    ));
+
+    $admin = User::create(['uid' => 1, 'name' => 'admin']);
+    $admin->save();
+    $this->container->get('current_user')->setAccount($admin);
+
+    // Submit the real media edit form through Drupal's FormBuilder so
+    // MediaHooks::formMediaFormAlter(), validation, processReplacementFile(),
+    // submitForm(), and save() all run in production order.
+    $form_object = $this->container->get('entity_type.manager')->getFormObject('media', 'edit');
+    $form_object->setEntity($this->reload($media));
+    $form_state = (new FormState())->setValues([
+      'name' => [['value' => 'Hero']],
+      $image_field => [['fids' => (string) $original->id(), 'alt' => 'Hero alt', 'title' => '']],
+      'field_leap_keep_original' => ['value' => 1],
+      'field_leap_rename_file' => [['value' => '']],
+      'status' => ['value' => 1],
+      'op' => 'Save',
+    ]);
+    $this->container->get('form_builder')->submitForm($form_object, $form_state);
+    $this->assertEmpty($form_state->getErrors());
+
+    $reloaded = $this->reload($media);
+    $new_fid = $reloaded->get($image_field)->target_id;
+    $this->assertNotEquals($original->id(), $new_fid);
+    $this->assertSame('public://images/hero.png', $this->fileRecord($new_fid)->getFileUri());
+    $this->assertEquals(60, $reloaded->get($image_field)->width);
+    $this->assertEquals(30, $reloaded->get($image_field)->height);
+    $this->assertEquals(60, $reloaded->get('thumbnail')->width);
+    $this->assertEquals(30, $reloaded->get('thumbnail')->height);
+  }
+
+  /**
+   * Creates a PNG image file entity with the given pixel dimensions.
+   */
+  private function createPngFile(string $uri, int $width, int $height, int $status = FileInterface::STATUS_PERMANENT): FileInterface {
+    $file_system = $this->container->get('file_system');
+    $directory = $file_system->dirname($uri);
+    $file_system->prepareDirectory($directory, FileSystemInterface::CREATE_DIRECTORY);
+
+    $image = imagecreatetruecolor($width, $height);
+    ob_start();
+    imagepng($image);
+    $png = (string) ob_get_clean();
+    file_put_contents($uri, $png);
+
+    $file = File::create(['uri' => $uri, 'status' => $status]);
+    $file->save();
+    return $file;
   }
 
   /**

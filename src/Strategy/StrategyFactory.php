@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace Drupal\leap_file_manager\Strategy;
 
+use Drupal\Core\Config\ConfigFactoryInterface;
+use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
+use Drupal\image\ImageDerivativeUtilities;
 use Drupal\media\MediaInterface;
 use Psr\Log\LoggerInterface;
 
@@ -24,6 +27,11 @@ final class StrategyFactory {
   private array $strategies = [];
 
   /**
+   * The default fallback file strategy.
+   */
+  private readonly FileStrategy $fileStrategy;
+
+  /**
    * The logger instance.
    */
   private readonly LoggerInterface $logger;
@@ -33,15 +41,25 @@ final class StrategyFactory {
    *
    * @param \Drupal\Core\Logger\LoggerChannelFactoryInterface $logger_factory
    *   The logger factory.
+   * @param \Drupal\image\ImageDerivativeUtilities $imageDerivativeUtilities
+   *   The image derivative utilities service.
+   * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entityTypeManager
+   *   The entity type manager.
+   * @param \Drupal\Core\Config\ConfigFactoryInterface $configFactory
+   *   The config factory.
    */
   public function __construct(
     LoggerChannelFactoryInterface $logger_factory,
+    ImageDerivativeUtilities $imageDerivativeUtilities,
+    EntityTypeManagerInterface $entityTypeManager,
+    ConfigFactoryInterface $configFactory,
   ) {
     $this->logger = $logger_factory->get('leap_file_manager');
 
     // Register known strategies.
-    $this->strategies[] = new ImageStrategy();
-    $this->strategies[] = new FileStrategy();
+    $this->fileStrategy = new FileStrategy($entityTypeManager, $configFactory);
+    $this->strategies[] = new ImageStrategy($entityTypeManager, $configFactory, $imageDerivativeUtilities);
+    $this->strategies[] = $this->fileStrategy;
   }
 
   /**
@@ -75,7 +93,7 @@ final class StrategyFactory {
     }
 
     // Default fallback (safest option).
-    return new FileStrategy();
+    return $this->fileStrategy;
   }
 
 }

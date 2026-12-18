@@ -6,6 +6,8 @@ namespace Drupal\leap_file_manager\State;
 
 use Drupal\content_moderation\ModerationInformationInterface;
 use Drupal\Core\Entity\EntityInterface;
+use Drupal\Core\Entity\EntityPublishedInterface;
+use Drupal\Core\Entity\RevisionableInterface;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Psr\Log\LoggerInterface;
 
@@ -26,13 +28,13 @@ final class StateAnalyzer {
   /**
    * Constructs a new StateAnalyzer.
    *
-   * @param \Drupal\content_moderation\ModerationInformationInterface $moderationInfo
-   *   The moderation information service.
+   * @param \Drupal\content_moderation\ModerationInformationInterface|null $moderationInfo
+   *   The moderation information service, when Content Moderation is enabled.
    * @param \Drupal\Core\Logger\LoggerChannelFactoryInterface $logger_factory
    *   The logger factory.
    */
   public function __construct(
-    private readonly ModerationInformationInterface $moderationInfo,
+    private readonly ?ModerationInformationInterface $moderationInfo,
     LoggerChannelFactoryInterface $logger_factory,
   ) {
     $this->logger = $logger_factory->get('leap_file_manager');
@@ -51,7 +53,7 @@ final class StateAnalyzer {
     $wasPublished = $this->calculateWasPublished($entity);
 
     // 1. Handle Moderated Entities (Standard Content Moderation).
-    if ($this->moderationInfo->isModeratedEntity($entity)) {
+    if ($this->moderationInfo?->isModeratedEntity($entity)) {
       $workflow = $this->moderationInfo->getWorkflowForEntity($entity);
 
       if ($workflow) {
@@ -79,12 +81,13 @@ final class StateAnalyzer {
       }
     }
 
-    // 2. Fallback to Core status (Unmoderated entities).
-    $isPublished = $entity->isPublished();
+    // 2. Fallback to Core status (Unmoderated entities or module disabled).
+    $isPublished = $entity instanceof EntityPublishedInterface ? $entity->isPublished() : TRUE;
+    $isForwardRevision = $entity instanceof RevisionableInterface && !$entity->isDefaultRevision();
     return new EntityState(
       isPublishedState: $isPublished,
-      isForwardRevision: FALSE,
-      isTerminalState: !$isPublished,
+      isForwardRevision: $isForwardRevision,
+      isTerminalState: !$isPublished && !$isForwardRevision,
       wasPublished: $wasPublished
     );
   }
@@ -108,7 +111,7 @@ final class StateAnalyzer {
       return FALSE;
     }
 
-    if ($this->moderationInfo->isModeratedEntity($original) && $original->hasField('moderation_state')) {
+    if ($this->moderationInfo?->isModeratedEntity($original) && $original->hasField('moderation_state')) {
       $workflow = $this->moderationInfo->getWorkflowForEntity($original);
       if ($workflow) {
         try {
@@ -120,7 +123,7 @@ final class StateAnalyzer {
       }
     }
 
-    return $original->isPublished();
+    return $original instanceof EntityPublishedInterface ? $original->isPublished() : TRUE;
   }
 
 }

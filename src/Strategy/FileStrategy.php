@@ -12,7 +12,7 @@ use Drupal\media\MediaInterface;
  *
  * This strategy acts as the default "Pass-through" for generic files.
  */
-final class FileStrategy implements MediaTypeStrategyInterface {
+final class FileStrategy extends MediaStrategyBase {
 
   /**
    * {@inheritdoc}
@@ -27,17 +27,6 @@ final class FileStrategy implements MediaTypeStrategyInterface {
   public function mergeMetadata(array $original_data, MediaInterface $entity): array {
     // General files do not have 'alt' or 'title' fields to sync.
     return $original_data;
-  }
-
-  /**
-   * {@inheritdoc}
-   */
-  public function preSaveProcess(MediaInterface $entity): void {
-    // Force the Media entity to regenerate its internal thumbnail mapping
-    // (e.g. mapping the file extension to a generic icon).
-    if (method_exists($entity, 'updateQueuedThumbnail')) {
-      $entity->updateQueuedThumbnail();
-    }
   }
 
   /**

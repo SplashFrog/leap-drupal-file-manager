@@ -68,7 +68,7 @@ final class ManualTransfer implements FileTransferInterface {
    * {@inheritdoc}
    */
   public function ensureDirectory(string $uri): void {
-    $dir = dirname($uri);
+    $dir = $this->fileSystem->dirname($uri);
     $real_dir = $this->resolvePhysicalPath($dir);
 
     if ($real_dir) {

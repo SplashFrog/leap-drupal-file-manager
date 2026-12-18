@@ -100,6 +100,8 @@ class MediaFileManager {
    *   Optional: The Purge module's queue service.
    * @param object|null $purgeInvalidations
    *   Optional: The Purge module's invalidations factory.
+   * @param object|null $fileMetadataManager
+   *   Optional: The File Metadata Manager service (file_mdm).
    */
   public function __construct(
     private readonly StateAnalyzer $stateAnalyzer,
@@ -117,6 +119,7 @@ class MediaFileManager {
     private readonly ?object $purgeQueuers = NULL,
     private readonly ?object $purgeQueue = NULL,
     private readonly ?object $purgeInvalidations = NULL,
+    private readonly ?object $fileMetadataManager = NULL,
   ) {
     $this->logger = $logger_factory->get('leap_file_manager');
 
@@ -375,6 +378,26 @@ class MediaFileManager {
   }
 
   /**
+   * Invalidates cached file metadata (such as file_mdm) for a changed URI.
+   *
+   * When a file is overwritten in place at the same URI, URI-keyed metadata
+   * caches (used by file_mdm / imagemagick) keep stale dimensions unless
+   * explicitly cleared and released before image dimensions are recalculated.
+   */
+  private function invalidateFileMetadata(string $uri): void {
+    clearstatcache(TRUE);
+    if ($this->fileMetadataManager === NULL) {
+      return;
+    }
+    if (method_exists($this->fileMetadataManager, 'deleteCachedMetadata')) {
+      $this->fileMetadataManager->deleteCachedMetadata($uri);
+    }
+    if (method_exists($this->fileMetadataManager, 'release')) {
+      $this->fileMetadataManager->release($uri);
+    }
+  }
+
+  /**
    * Moves a file without ever taking over another file entity's record.
    *
    * Core FileRepository::move() with FileExists::Replace re-uses any OTHER
@@ -385,6 +408,7 @@ class MediaFileManager {
    * the in-place replacement after antiHijack() working.
    */
   private function moveFile(FileInterface $file, string $destination_uri, FileExists $mode): ?FileInterface {
+    $source_uri = $file->getFileUri();
     $owner = $this->fileRepository->loadByUri($destination_uri);
     if ($owner && $owner->id() != $file->id()) {
       $candidate = $this->getAvailableUri($destination_uri);
@@ -398,7 +422,10 @@ class MediaFileManager {
     }
 
     $this->ensureDirectoryExists($destination_uri);
-    return $this->transferEngine->moveFile($file, $destination_uri, $mode);
+    $moved = $this->transferEngine->moveFile($file, $destination_uri, $mode);
+    $this->invalidateFileMetadata($source_uri);
+    $this->invalidateFileMetadata($moved?->getFileUri() ?? $destination_uri);
+    return $moved;
   }
 
   /**
@@ -412,7 +439,8 @@ class MediaFileManager {
     $event = new FileUploadSanitizeNameEvent($unsanitized_filename, $allowed_extensions);
     /** @var \Drupal\Core\File\Event\FileUploadSanitizeNameEvent $event */
     $event = $this->eventDispatcher->dispatch($event);
-    return $destination_dir . '/' . $event->getFilename();
+    $separator = str_ends_with($destination_dir, '/') ? '' : '/';
+    return $destination_dir . $separator . $event->getFilename();
   }
 
   /**
@@ -497,7 +525,7 @@ class MediaFileManager {
       }
     }
 
-    $target_uri = $this->generateSanitizedTargetUri($unsanitized_filename, $entity, $source_field_name, dirname($original_uri_current));
+    $target_uri = $this->generateSanitizedTargetUri($unsanitized_filename, $entity, $source_field_name, $this->fileSystem->dirname($original_uri_current));
 
     // Collision detection.
     $existing_files = $file_storage->loadByProperties(['uri' => $target_uri]);
@@ -524,6 +552,7 @@ class MediaFileManager {
       // successfully moved.
       if (!$is_collision && $target_uri !== $original_uri_current && file_exists($original_uri_current)) {
         $this->fileSystem->delete($original_uri_current);
+        $this->invalidateFileMetadata($original_uri_current);
       }
 
       $this->logger->notice('File replaced successfully for Media ID @id. The original file "@orig" was replaced with "@new" (FID: @fid).', [
@@ -574,7 +603,7 @@ class MediaFileManager {
     }
 
     $ext = strtolower(pathinfo($original_file->getFilename(), PATHINFO_EXTENSION));
-    $target_uri = $this->generateSanitizedTargetUri($custom_name . '.' . $ext, $entity, $source_field_name, dirname($original_uri_current));
+    $target_uri = $this->generateSanitizedTargetUri($custom_name . '.' . $ext, $entity, $source_field_name, $this->fileSystem->dirname($original_uri_current));
 
     if ($original_uri_current !== $target_uri) {
       $moved = $this->moveFile($original_file, $target_uri, FileExists::Replace);

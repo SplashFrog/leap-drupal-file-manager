@@ -4,6 +4,56 @@ type: 'Site-Building'
 install:
   - media
   - file
-  - content_moderation
+  - leap_file_manager
 config:
   strict: false
+  actions:
+    core.entity_form_display.media.audio.default:
+      createIfNotExists:
+        targetEntityType: media
+        bundle: audio
+        mode: default
+        status: true
+      setComponents: &leap_form_components
+        - name: field_leap_keep_original
+          options:
+            type: boolean_checkbox
+            weight: 10
+            region: content
+            settings:
+              display_label: true
+            third_party_settings: {  }
+        - name: field_leap_rename_file
+          options:
+            type: string_textfield
+            weight: 11
+            region: content
+            settings:
+              size: 60
+              placeholder: ''
+            third_party_settings: {  }
+      hideComponent: field_leap_staged_file
+    core.entity_form_display.media.document.default:
+      createIfNotExists:
+        targetEntityType: media
+        bundle: document
+        mode: default
+        status: true
+      setComponents: *leap_form_components
+      hideComponent: field_leap_staged_file
+    core.entity_form_display.media.image.default:
+      createIfNotExists:
+        targetEntityType: media
+        bundle: image
+        mode: default
+        status: true
+      setComponents: *leap_form_components
+      hideComponent: field_leap_staged_file
+    core.entity_form_display.media.video.default:
+      createIfNotExists:
+        targetEntityType: media
+        bundle: video
+        mode: default
+        status: true
+      setComponents: *leap_form_components
+      hideComponent: field_leap_staged_file
